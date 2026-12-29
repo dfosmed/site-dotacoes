@@ -16,23 +16,42 @@
           <p>Contabilização de Folha de Pagamento &amp; Conferência de Saldo para Empenho</p>
         </div>
       </div>
-      <div class="topbar-actions" id="topbarActions" hidden>
-        <button type="button" class="btn btn-ghost" id="btnNewFile" title="Enviar outra planilha">
-          Trocar Planilha
-        </button>
-        <button type="button" class="btn btn-secondary" id="btnCopySummary" title="Copiar tabela resumida">
-          Copiar Resumo
-        </button>
-        <button type="button" class="btn btn-primary" id="btnExportXlsx">
-          Baixar Excel (.xlsx)
+      <div class="topbar-right">
+        <div class="topbar-actions" id="topbarActions" hidden>
+          <button type="button" class="btn btn-ghost" id="btnNewFile" title="Enviar outra planilha">
+            Trocar Planilha
+          </button>
+          <button type="button" class="btn btn-secondary" id="btnCopySummary" title="Copiar tabela resumida">
+            Copiar Resumo
+          </button>
+          <button type="button" class="btn btn-primary" id="btnExportXlsx">
+            Baixar Excel (.xlsx)
+          </button>
+        </div>
+        <button type="button" class="btn btn-ghost" id="btnLogout" hidden title="Sair do sistema">
+          Sair
         </button>
       </div>
     </div>
   </header>
 
   <main class="container main-content">
+    <!-- Login Section -->
+    <section class="login-section" id="loginSection">
+      <div class="card login-card">
+        <h2>Acesso Restrito</h2>
+        <p class="login-sub">Informe a senha de acesso para entrar no sistema SMED.</p>
+        <form id="loginForm" class="login-form">
+          <label for="loginPassword">Senha de acesso</label>
+          <input type="password" id="loginPassword" class="input" placeholder="Digite a senha" autocomplete="current-password" required />
+          <button type="submit" class="btn btn-primary">Entrar</button>
+        </form>
+        <div class="status-banner error" id="loginError" hidden></div>
+      </div>
+    </section>
+
     <!-- Upload Zone -->
-    <section class="upload-section" id="uploadSection">
+    <section class="upload-section" id="uploadSection" hidden>
       <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Selecionar planilha Excel">
         <input type="file" id="fileInput" accept=".xlsx,.xlsm" hidden />
         <div class="dropzone-icon" aria-hidden="true">

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import hmac
 import importlib
 import json
 import mimetypes
+import os
+import secrets
 import socket
 import threading
 import webbrowser
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -18,6 +22,35 @@ import analyzer
 BASE_DIR = Path(__file__).resolve().parent
 _ANALYZER_LOCK = threading.Lock()
 _ANALYZER_MTIME: float | None = None
+_SESSIONS_LOCK = threading.Lock()
+_SESSIONS: set[str] = set()
+_SESSION_COOKIE = "smed_session"
+
+
+def _load_configured_password() -> str | None:
+    """Obtém APP_PASSWORD da variável de ambiente ou do arquivo .env local."""
+    env_var = os.environ.get("APP_PASSWORD")
+    if env_var is not None and env_var.strip():
+        return env_var.strip()
+    env_path = BASE_DIR / ".env"
+    if not env_path.is_file():
+        return None
+    try:
+        content = env_path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        if key.strip() != "APP_PASSWORD":
+            continue
+        cleaned = val.strip()
+        if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+            cleaned = cleaned[1:-1]
+        return cleaned or None
+    return None
 
 
 def _get_analyzer():
@@ -41,12 +74,34 @@ class DotacaoHandler(BaseHTTPRequestHandler):
         # Mantém log limpo no console
         pass
 
-    def _send_json(self, status: int, payload: dict) -> None:
+    def _get_session_token(self) -> str | None:
+        raw_cookie = self.headers.get("Cookie", "")
+        if not raw_cookie:
+            return None
+        cookie = SimpleCookie()
+        try:
+            cookie.load(raw_cookie)
+        except Exception:
+            return None
+        morsel = cookie.get(_SESSION_COOKIE)
+        return morsel.value if morsel else None
+
+    def _is_authenticated(self) -> bool:
+        token = self._get_session_token()
+        if not token:
+            return False
+        with _SESSIONS_LOCK:
+            return token in _SESSIONS
+
+    def _send_json(self, status: int, payload: dict, extra_headers: dict[str, str] | None = None) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -65,12 +120,27 @@ class DotacaoHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/health":
             self._send_json(200, {"status": "ok"})
             return
+        if parsed.path == "/api/auth/status":
+            self._send_json(
+                200,
+                {
+                    "authenticated": self._is_authenticated(),
+                    "configured": bool(_load_configured_password()),
+                },
+            )
+            return
 
         rel = "index.html" if parsed.path in ("/", "") else parsed.path.lstrip("/")
         target = (BASE_DIR / rel).resolve()
 
-        # Bloqueia path traversal e impede acesso a scripts .py/.bat
-        if BASE_DIR not in target.parents or not target.is_file() or target.suffix.lower() in (".py", ".bat", ".pyc"):
+        # Bloqueia path traversal, arquivos ocultos (.env, .git, ...) e scripts .py/.bat/.pyc
+        if (
+            BASE_DIR not in target.parents
+            or not target.is_file()
+            or target.name.startswith(".")
+            or any(part.startswith(".") for part in target.relative_to(BASE_DIR).parts)
+            or target.suffix.lower() in (".py", ".bat", ".pyc")
+        ):
             self._send_json(404, {"error": "Arquivo não encontrado."})
             return
 
@@ -89,11 +159,53 @@ class DotacaoHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         length = int(self.headers.get("Content-Length", "0"))
+        if parsed.path == "/api/logout":
+            if length > 0 and length <= 4096:
+                self.rfile.read(length)
+            token = self._get_session_token()
+            if token:
+                with _SESSIONS_LOCK:
+                    _SESSIONS.discard(token)
+            self._send_json(
+                200,
+                {"authenticated": False},
+                {"Set-Cookie": f"{_SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"},
+            )
+            return
+
         if length <= 0 or length > 50 * 1024 * 1024:
             self._send_json(400, {"error": "Tamanho de requisição inválido (máximo 50 MB)."})
             return
 
         body = self.rfile.read(length)
+
+        if parsed.path == "/api/login":
+            expected = _load_configured_password()
+            if not expected:
+                self._send_json(503, {"error": "Senha de acesso (APP_PASSWORD) não configurada no .env."})
+                return
+            try:
+                payload = json.loads(body.decode("utf-8"))
+                candidate = str(payload.get("password") or "")
+            except Exception:
+                self._send_json(400, {"error": "Requisição de login inválida."})
+                return
+            if not hmac.compare_digest(candidate, expected):
+                self._send_json(401, {"error": "Senha incorreta."})
+                return
+            token = secrets.token_urlsafe(32)
+            with _SESSIONS_LOCK:
+                _SESSIONS.add(token)
+            self._send_json(
+                200,
+                {"authenticated": True},
+                {"Set-Cookie": f"{_SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/"},
+            )
+            return
+
+        if parsed.path in ("/api/analyze", "/api/export") and not self._is_authenticated():
+            self._send_json(401, {"error": "Login obrigatório."})
+            return
 
         if parsed.path == "/api/analyze":
             qs = parse_qs(parsed.query)

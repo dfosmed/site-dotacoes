@@ -47,6 +47,11 @@
   let valoresState = loadStructuredMap(VALORES_STORAGE_KEY);
 
   const el = {
+    loginSection: document.getElementById("loginSection"),
+    loginForm: document.getElementById("loginForm"),
+    loginPassword: document.getElementById("loginPassword"),
+    loginError: document.getElementById("loginError"),
+    btnLogout: document.getElementById("btnLogout"),
     uploadSection: document.getElementById("uploadSection"),
     dropzone: document.getElementById("dropzone"),
     fileInput: document.getElementById("fileInput"),
@@ -321,6 +326,59 @@
     }
   }
 
+  function showLoginError(msg) {
+    if (!msg) {
+      el.loginError.hidden = true;
+      el.loginError.textContent = "";
+    } else {
+      el.loginError.hidden = false;
+      el.loginError.textContent = msg;
+    }
+  }
+
+  function showLoginView(msg = "") {
+    el.loginSection.hidden = false;
+    el.uploadSection.hidden = true;
+    el.workspace.hidden = true;
+    el.topbarActions.hidden = true;
+    el.btnLogout.hidden = true;
+    showLoginError(msg);
+    setTimeout(() => el.loginPassword.focus(), 50);
+  }
+
+  function showAuthenticatedView() {
+    el.loginSection.hidden = true;
+    el.btnLogout.hidden = false;
+    showLoginError("");
+    if (currentAnalysis) {
+      el.uploadSection.hidden = true;
+      el.workspace.hidden = false;
+      el.topbarActions.hidden = false;
+    } else {
+      el.uploadSection.hidden = false;
+      el.workspace.hidden = true;
+      el.topbarActions.hidden = true;
+    }
+  }
+
+  async function checkAuthStatus() {
+    try {
+      const res = await fetch("/api/auth/status");
+      const data = await res.json();
+      if (data.authenticated) {
+        showAuthenticatedView();
+      } else {
+        showLoginView(
+          data.configured === false
+            ? "Senha de acesso (APP_PASSWORD) não configurada no arquivo .env."
+            : ""
+        );
+      }
+    } catch {
+      showLoginView("Não foi possível verificar a sessão com o servidor.");
+    }
+  }
+
   async function analyzeFile(file, sheetName = null) {
     showUploadError("");
     currentFile = file;
@@ -335,6 +393,10 @@
         body: file,
       });
       const data = await res.json();
+      if (res.status === 401) {
+        showLoginView("Sessão expirada. Informe a senha novamente.");
+        return;
+      }
       if (!res.ok) {
         throw new Error(data.error || "Falha ao processar a planilha.");
       }
@@ -1650,6 +1712,10 @@
           output_filename: outName,
         }),
       });
+      if (res.status === 401) {
+        showLoginView("Sessão expirada. Informe a senha novamente.");
+        return;
+      }
       if (!res.ok) {
         const err = await res.json();
         throw new Error(err.error || "Erro ao gerar Excel.");
@@ -1668,4 +1734,36 @@
       showToast(err.message || "Falha na exportação.");
     }
   });
+
+  el.loginForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showLoginError("");
+    try {
+      const res = await fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: el.loginPassword.value }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showLoginError(data.error || "Falha ao autenticar.");
+        return;
+      }
+      el.loginPassword.value = "";
+      showAuthenticatedView();
+    } catch {
+      showLoginError("Erro de conexão ao validar a senha.");
+    }
+  });
+
+  el.btnLogout.addEventListener("click", async () => {
+    try {
+      await fetch("/api/logout", { method: "POST" });
+    } catch {
+      // ignora erro de rede ao sair
+    }
+    showLoginView();
+  });
+
+  checkAuthStatus();
 })();
