@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SMED — Apuração de Dotações e Saldo Orçamentário</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-badge">SMED</div>
+        <div>
+          <h1>Apuração de Dotações Orçamentárias</h1>
+          <p>Contabilização de Folha de Pagamento &amp; Conferência de Saldo para Empenho</p>
+        </div>
+      </div>
+      <div class="topbar-actions" id="topbarActions" hidden>
+        <button type="button" class="btn btn-ghost" id="btnNewFile" title="Enviar outra planilha">
+          Trocar Planilha
+        </button>
+        <button type="button" class="btn btn-secondary" id="btnCopySummary" title="Copiar tabela resumida">
+          Copiar Resumo
+        </button>
+        <button type="button" class="btn btn-primary" id="btnExportXlsx">
+          Baixar Excel (.xlsx)
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Upload Zone -->
+    <section class="upload-section" id="uploadSection">
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Selecionar planilha Excel">
+        <input type="file" id="fileInput" accept=".xlsx,.xlsm" hidden />
+        <div class="dropzone-icon" aria-hidden="true">
+          <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <path d="M12 18v-6"/>
+            <path d="M9 15l3-3 3 3"/>
+          </svg>
+        </div>
+        <h2>Envie a planilha de contabilização (.xlsx)</h2>
+        <p class="dropzone-sub">Arraste o arquivo aqui ou clique para selecionar no computador</p>
+        <span class="btn btn-primary">Selecionar Planilha</span>
+        <p class="dropzone-hint">
+          O sistema identifica automaticamente os segmentos, recursos, rubricas, dotações e OP EXTRA,
+          ignorando linhas marcadas como <strong>NÃO EMPENHAR</strong>.
+        </p>
+      </div>
+      <div class="status-banner error" id="uploadError" hidden></div>
+    </section>
+
+    <!-- Results Workspace -->
+    <section class="workspace" id="workspace" hidden>
+      <!-- File Metadata Bar -->
+      <div class="meta-bar card">
+        <div class="meta-info">
+          <span class="meta-tag" id="metaFilename">—</span>
+          <h2 id="metaTitle">—</h2>
+          <p id="metaSubtitle">—</p>
+        </div>
+        <div class="meta-controls" id="sheetSelectorWrap" hidden>
+          <label for="sheetSelector">Aba da planilha:</label>
+          <select id="sheetSelector"></select>
+        </div>
+      </div>
+
+      <!-- Audit Alerts -->
+      <div class="alerts-container" id="alertsContainer" hidden></div>
+
+      <!-- KPI Cards -->
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Total em Dotações Orçamentárias</span>
+          <strong class="kpi-value" id="kpiTotalDotacoes">R$ 0,00</strong>
+          <span class="kpi-sub" id="kpiDotacoesCount">0 dotações</span>
+        </div>
+        <div class="kpi-card" id="kpiOpExtraCard">
+          <span class="kpi-label">OP EXTRA (Extraorçamentário)</span>
+          <strong class="kpi-value" id="kpiTotalOpExtra">R$ 0,00</strong>
+          <span class="kpi-sub" id="kpiOpExtraCount">0 lançamentos</span>
+        </div>
+        <div class="kpi-card kpi-highlight">
+          <span class="kpi-label">Total Geral Apurado</span>
+          <strong class="kpi-value" id="kpiTotalGeral">R$ 0,00</strong>
+          <span class="kpi-sub" id="kpiConciliacao">Conciliação verificada</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Conferência de Saldos</span>
+          <strong class="kpi-value" id="kpiStatusResumo">0 / 0</strong>
+          <span class="kpi-sub" id="kpiInsuficientes">Informe os saldos abaixo</span>
+        </div>
+        <div class="kpi-card" id="kpiSuplementarCard">
+          <span class="kpi-label">Valor a Ser Suplementado</span>
+          <strong class="kpi-value" id="kpiValorSuplementar">R$ 0,00</strong>
+          <span class="kpi-sub" id="kpiSuplementarSub">Informe os saldos abaixo</span>
+        </div>
+      </div>
+
+      <!-- Tabs Navigation -->
+      <div class="tabs-bar">
+        <div class="tabs" role="tablist">
+          <button class="tab-btn active" role="tab" aria-selected="true" data-tab="resumo">
+            Resumo por Dotação
+          </button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="encargos" id="tabBtnEncargos">
+            INSS e IPREM
+          </button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="segmentos">
+            Por Segmento e Dotação
+          </button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="detalhamento">
+            Detalhamento Analítico
+          </button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="zerados" id="tabBtnZerados" hidden>
+            Segmentos Zerados
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB 1: Resumo por Dotação -->
+      <div class="tab-panel active" id="panel-resumo">
+        <div class="card">
+          <div class="status-banner warning inline-alert" id="resumoEncargosAlert" hidden></div>
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <input type="search" id="searchResumo" class="input" placeholder="Buscar dotação, segmento, INSS ou IPREM..." />
+              <select id="filterSituacao" class="input">
+                <option value="all">Todas as situações</option>
+                <option value="insufficient">Saldo insuficiente</option>
+                <option value="sufficient">Saldo suficiente</option>
+                <option value="pending">Sem saldo informado</option>
+              </select>
+            </div>
+            <div class="toolbar-right">
+              <button type="button" class="btn btn-secondary-light btn-sm" id="btnGoEncargos">Lançar INSS / IPREM</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnClearSaldos">Limpar saldos</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Dotação / Fonte</th>
+                  <th class="num">Qtd.</th>
+                  <th class="num">Valor Folha (R$)</th>
+                  <th class="num">INSS (R$)</th>
+                  <th class="num">IPREM (R$)</th>
+                  <th class="num">Valor Total (R$)</th>
+                  <th class="num">Saldo Orçamentário (R$)</th>
+                  <th class="num">Saldo Restante (R$)</th>
+                  <th class="center">Situação</th>
+                  <th>Origem (Segmentos / Recursos)</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyResumo"></tbody>
+              <tfoot id="tfootResumo"></tfoot>
+            </table>
+          </div>
+          <p class="table-hint">
+            Dica: Os valores de <strong>INSS</strong> e <strong>IPREM</strong> são somados automaticamente a partir da aba
+            <em>INSS e IPREM</em> (IPREM por Centro de Custo e INSS por Centro de Custo e Regime) e exportados com fórmulas <code>SUMIFS</code> na aba
+            <em>Resumo por Dotação</em> do Excel, junto com o <strong>Saldo Orçamentário</strong>.
+          </p>
+        </div>
+      </div>
+
+      <!-- TAB 2: Lançamento de INSS e IPREM -->
+      <div class="tab-panel" id="panel-encargos">
+        <datalist id="ipremDotacoesDatalist"></datalist>
+        <datalist id="inssDotacoesDatalist"></datalist>
+        <div class="encargos-stack">
+          <div class="card encargos-summary-bar">
+            <div class="encargos-metrics">
+              <div class="enc-metric">
+                <span class="enc-metric-label">Total IPREM</span>
+                <strong class="enc-metric-value" id="encTotalIprem">R$ 0,00</strong>
+              </div>
+              <div class="enc-metric">
+                <span class="enc-metric-label">Total INSS</span>
+                <strong class="enc-metric-value" id="encTotalInss">R$ 0,00</strong>
+              </div>
+              <div class="enc-metric enc-metric-ok">
+                <span class="enc-metric-label">Contabilizado nas Dotações</span>
+                <strong class="enc-metric-value" id="encTotalContabilizado">R$ 0,00</strong>
+              </div>
+              <div class="enc-metric enc-metric-warn" id="encTotalPendenteWrap" hidden>
+                <span class="enc-metric-label">Sem Dotação Vinculada</span>
+                <strong class="enc-metric-value" id="encTotalPendente">R$ 0,00</strong>
+              </div>
+            </div>
+            <div class="encargos-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="btnClearEncargosValores">
+                Limpar valores (mantém dotações)
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnResetEncargosPadrao">
+                Restaurar tabelas padrão
+              </button>
+            </div>
+          </div>
+
+          <div class="card encargos-preview-bar" id="encargosDotacoesPreview" hidden>
+            <div class="encargos-preview-head">
+              <span class="encargos-preview-title">Dotações de INSS / IPREM contabilizadas no Resumo:</span>
+              <button type="button" class="btn btn-secondary-light btn-sm" id="btnBackResumo">Ver no Resumo por Dotação</button>
+            </div>
+            <div class="encargos-preview-chips" id="encargosPreviewChips"></div>
+          </div>
+
+          <div class="status-banner warning" id="encargosPendingAlert" hidden></div>
+
+          <!-- IPREM por Centro de Custo -->
+          <div class="card">
+            <div class="section-head">
+              <div>
+                <h3>IPREM — por Centro de Custo</h3>
+                <p class="section-sub">
+                  Tabela oficial de dotações do IPREM por recurso (25%, FUNDEB e EXTRA 25%), sem separação por regime. As dotações são editáveis e os valores somam automaticamente no Resumo por Dotação.
+                </p>
+              </div>
+              <div class="section-tools">
+                <input type="search" id="searchIprem" class="input" placeholder="Buscar centro de custo ou dotação..." />
+              </div>
+            </div>
+
+            <div class="inline-add-bar">
+              <input type="text" id="newIpremCcInput" class="input input-sm" placeholder="Centro de Custo" />
+              <input type="text" id="newIpremDot25Input" list="ipremDotacoesDatalist" class="input input-sm input-dot-sm" placeholder="Dot. 25%" />
+              <input type="text" id="newIpremDotFundebInput" list="ipremDotacoesDatalist" class="input input-sm input-dot-sm" placeholder="Dot. FUNDEB" />
+              <input type="text" id="newIpremDotExtraInput" list="ipremDotacoesDatalist" class="input input-sm input-dot-sm" placeholder="Dot. EXTRA 25%" />
+              <button type="button" class="btn btn-secondary-light btn-sm" id="btnAddIpremRow">+ Adicionar linha</button>
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Centro de Custo</th>
+                    <th class="center th-rec-25">25% (Dot. / Valor)</th>
+                    <th class="center th-rec-fundeb">FUNDEB (Dot. / Valor)</th>
+                    <th class="center th-rec-extra">EXTRA 25% (Dot. / Valor)</th>
+                    <th class="center" aria-label="Ações"></th>
+                  </tr>
+                </thead>
+                <tbody id="tbodyIprem"></tbody>
+                <tfoot id="tfootIprem"></tfoot>
+              </table>
+            </div>
+          </div>
+
+          <!-- INSS por Centro de Custo e Regime -->
+          <div class="card">
+            <div class="section-head">
+              <div>
+                <h3>INSS — por Centro de Custo e Regime</h3>
+                <p class="section-sub">
+                  Tabela oficial de dotações do INSS por recurso (25%, FUNDEB e EXTRA 25%) e regime. Todas as dotações podem ser editadas manualmente e novas linhas podem ser adicionadas.
+                </p>
+              </div>
+            </div>
+
+            <div class="inline-add-bar">
+              <input type="text" id="newInssCcInput" class="input input-sm" placeholder="Centro de Custo" />
+              <input type="text" id="newInssRegimeInput" class="input input-sm" placeholder="Regime (opcional)" />
+              <input type="text" id="newInssDot25Input" list="inssDotacoesDatalist" class="input input-sm input-dot-sm" placeholder="Dot. 25%" />
+              <input type="text" id="newInssDotFundebInput" list="inssDotacoesDatalist" class="input input-sm input-dot-sm" placeholder="Dot. FUNDEB" />
+              <input type="text" id="newInssDotExtraInput" list="inssDotacoesDatalist" class="input input-sm input-dot-sm" placeholder="Dot. EXTRA 25%" />
+              <button type="button" class="btn btn-secondary-light btn-sm" id="btnAddInssRow">+ Adicionar linha</button>
+            </div>
+
+            <div class="toolbar">
+              <div class="toolbar-left">
+                <input type="search" id="searchInss" class="input" placeholder="Buscar centro de custo, regime ou dotação..." />
+                <select id="filterInssRegime" class="input">
+                  <option value="all">Todos os regimes</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Centro de Custo</th>
+                    <th class="center">Regime</th>
+                    <th class="center th-rec-25">25% (Dot. / Valor)</th>
+                    <th class="center th-rec-fundeb">FUNDEB (Dot. / Valor)</th>
+                    <th class="center th-rec-extra">EXTRA 25% (Dot. / Valor)</th>
+                    <th class="center" aria-label="Ações"></th>
+                  </tr>
+                </thead>
+                <tbody id="tbodyInss"></tbody>
+                <tfoot id="tfootInss"></tfoot>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: Por Segmento e Dotação -->
+      <div class="tab-panel" id="panel-segmentos">
+        <div class="card">
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <input type="search" id="searchSegmentos" class="input" placeholder="Filtrar segmento ou dotação..." />
+              <select id="filterRecurso" class="input">
+                <option value="all">Todos os recursos</option>
+              </select>
+            </div>
+            <div class="toolbar-right">
+              <span class="toolbar-total" id="segFilteredTotal">Total exibido: R$ 0,00</span>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Segmento</th>
+                  <th>Recurso</th>
+                  <th class="center">Dotação / Fonte</th>
+                  <th class="center">Tipo</th>
+                  <th>Composição (Rubricas)</th>
+                  <th class="num">Valor Total (R$)</th>
+                </tr>
+              </thead>
+              <tbody id="tbodySegmentos"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: Detalhamento Analítico -->
+      <div class="tab-panel" id="panel-detalhamento">
+        <div class="card">
+          <div class="toolbar">
+            <div class="toolbar-left">
+              <input type="search" id="searchDetalhamento" class="input" placeholder="Buscar segmento, rubrica ou dotação..." />
+              <select id="filterTipoDet" class="input">
+                <option value="all">Todos os tipos</option>
+                <option value="Dotação Orçamentária">Dotação Orçamentária</option>
+                <option value="OP EXTRA">OP EXTRA</option>
+              </select>
+            </div>
+            <div class="toolbar-right">
+              <span class="toolbar-total" id="detFilteredTotal">Total exibido: R$ 0,00</span>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Segmento</th>
+                  <th>Recurso</th>
+                  <th>Descrição (Rubrica)</th>
+                  <th class="center">Dotação / Fonte</th>
+                  <th class="center">Tipo</th>
+                  <th class="num">Valor (R$)</th>
+                  <th class="center">Linha</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyDetalhamento"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: Segmentos Zerados -->
+      <div class="tab-panel" id="panel-zerados">
+        <div class="card">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Segmento sem movimentação</th>
+                  <th>Recurso</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyZerados"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
