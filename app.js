@@ -432,9 +432,21 @@
     // Alertas
     if (a.alerts && a.alerts.length > 0) {
       el.alertsContainer.hidden = false;
-      el.alertsContainer.innerHTML = a.alerts
+      const itemsHtml = a.alerts
         .map((al) => `<div class="status-banner ${escapeHtml(al.level)}">${escapeHtml(al.message)}</div>`)
         .join("");
+      if (a.alerts.length === 1) {
+        el.alertsContainer.innerHTML = itemsHtml;
+      } else {
+        const hasError = a.alerts.some((al) => al.level === "error");
+        const countWord = `${a.alerts.length} avisos de auditoria`;
+        el.alertsContainer.innerHTML = `
+          <details class="alerts-collapsible ${hasError ? "has-error" : ""}" ${hasError ? "open" : ""}>
+            <summary class="alerts-summary">${escapeHtml(countWord)} (clique para exibir/ocultar)</summary>
+            <div class="alerts-list">${itemsHtml}</div>
+          </details>
+        `;
+      }
     } else {
       el.alertsContainer.hidden = true;
       el.alertsContainer.innerHTML = "";
@@ -972,9 +984,11 @@
     }
 
     el.kpiTotalGeral.textContent = fmtBRL(totalGeral);
+    const hasConciliacao = (a.stats.conciliacao_segments ?? 1) > 0;
     const diff = Math.abs(a.stats.total_geral - a.stats.total_conciliacao);
-    const baseConciliacao =
-      diff < 0.015
+    const baseConciliacao = !hasConciliacao
+      ? "Conciliação não informada na planilha"
+      : diff < 0.015
         ? "Conciliação exata com Desconto + Líquido"
         : `Diferença de conciliação: ${fmtBRL(a.stats.total_geral - a.stats.total_conciliacao)}`;
     el.kpiConciliacao.textContent =

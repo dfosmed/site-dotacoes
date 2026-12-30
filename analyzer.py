@@ -12,7 +12,7 @@ from typing import Any
 import openpyxl
 from openpyxl.formatting.rule import CellIsRule, FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 
 
 def to_dec(val: Any) -> Decimal:
@@ -44,6 +44,65 @@ def _eval_simple_sub_formula(ws_val: Any, formula: str) -> Decimal | None:
         cell_val = ws_val.cell(row_num, 2).value
         total += sign * to_dec(cell_val)
     return total
+
+
+def _eval_cell_numeric(ws_val: Any, ws_frm: Any, row: int, col: int) -> Decimal | None:
+    """Lê valor numérico de uma célula, avaliando fórmulas simples =SUM(...) ou +/- quando sem cache."""
+    val = ws_val.cell(row, col).value
+    if val is not None and val != "":
+        if isinstance(val, (int, float, Decimal)):
+            return to_dec(val)
+        if isinstance(val, str) and not val.startswith("#"):
+            txt = val.replace("R$", "").replace(" ", "").strip()
+            if txt:
+                if "," in txt and "." in txt:
+                    txt = txt.replace(".", "").replace(",", ".")
+                elif "," in txt:
+                    txt = txt.replace(",", ".")
+                try:
+                    return to_dec(txt)
+                except Exception:
+                    return None
+        return None
+
+    f_val = ws_frm.cell(row, col).value
+    if not isinstance(f_val, str) or not f_val.startswith("="):
+        return None
+
+    expr = f_val[1:].strip().replace(" ", "").replace("$", "")
+    # =SUM(X1:X2) ou =SOMA(X1:X2)
+    m_sum = re.fullmatch(r"(?:SUM|SOMA)\(([A-F])(\d+):([A-F])(\d+)\)", expr, flags=re.IGNORECASE)
+    if m_sum:
+        c1 = column_index_from_string(m_sum.group(1).upper())
+        r1 = int(m_sum.group(2))
+        c2 = column_index_from_string(m_sum.group(3).upper())
+        r2 = int(m_sum.group(4))
+        total = Decimal("0.00")
+        has_any = False
+        for rr in range(min(r1, r2), max(r1, r2) + 1):
+            for cc in range(min(c1, c2), max(c1, c2) + 1):
+                cv = ws_val.cell(rr, cc).value
+                if isinstance(cv, (int, float, Decimal)):
+                    total += to_dec(cv)
+                    has_any = True
+        return total if has_any else None
+
+    # Soma/subtração simples de células nas colunas A–F (ex.: =D6+D7, =B6-B7-B8)
+    tokens = re.findall(r"[+-]?[A-F]\d+", expr, flags=re.IGNORECASE)
+    if not tokens or "".join(tokens).lower() != expr.lower():
+        return None
+    total = Decimal("0.00")
+    has_any = False
+    for tok in tokens:
+        sign = -1 if tok.startswith("-") else 1
+        body = tok[1:] if tok[0] in "+-" else tok
+        c_idx = column_index_from_string(body[0].upper())
+        r_idx = int(body[1:])
+        cv = ws_val.cell(r_idx, c_idx).value
+        if isinstance(cv, (int, float, Decimal)):
+            total += sign * to_dec(cv)
+            has_any = True
+    return total if has_any else None
 
 
 _REGIME_PHRASES: tuple[str, ...] = (
@@ -279,6 +338,7 @@ def parse_spreadsheet(file_bytes: bytes, sheet_name: str | None = None, filename
                 "entries": [],
                 "desconto_total": Decimal("0.00"),
                 "folha_liquida_total": Decimal("0.00"),
+                "has_conciliacao": False,
             }
             segments.append(cur_seg)
             continue
@@ -299,12 +359,25 @@ def parse_spreadsheet(file_bytes: bytes, sheet_name: str | None = None, filename
 
         desc, val, dot, desc_v, _liq_v, _emp = row_vals
         desc_s = str(desc).strip() if desc is not None else ""
+        desc_norm = _strip_accents(desc_s).upper()
 
-        if desc_s.upper().startswith("DESCONTO TOTAL"):
-            cur_seg["desconto_total"] = to_dec(desc_v)
+        if desc_norm.startswith("DESCONTO TOTAL"):
+            for col_try in (4, 2, 5, 6):
+                found = _eval_cell_numeric(ws, ws_f, r, col_try)
+                if found is not None:
+                    cur_seg["desconto_total"] = found
+                    if found != Decimal("0.00"):
+                        cur_seg["has_conciliacao"] = True
+                    break
             continue
-        if desc_s.upper().startswith("FOLHA LIQUIDA TOTAL"):
-            cur_seg["folha_liquida_total"] = to_dec(desc_v)
+        if desc_norm.startswith("FOLHA LIQUIDA TOTAL"):
+            for col_try in (4, 5, 2, 6):
+                found = _eval_cell_numeric(ws, ws_f, r, col_try)
+                if found is not None:
+                    cur_seg["folha_liquida_total"] = found
+                    if found != Decimal("0.00"):
+                        cur_seg["has_conciliacao"] = True
+                    break
             continue
 
         cur_seg["rows"].append((r, desc, val, dot)) if "rows" in cur_seg else cur_seg.update({"rows": [(r, desc, val, dot)]})
@@ -320,6 +393,7 @@ def parse_spreadsheet(file_bytes: bytes, sheet_name: str | None = None, filename
     empty_segments: list[dict[str, str]] = []
     active_segment_names: set[str] = set()
     total_conciliacao = Decimal("0.00")
+    conciliacao_segments = 0
 
     for seg in segments:
         seg_sum = Decimal("0.00")
@@ -328,7 +402,8 @@ def parse_spreadsheet(file_bytes: bytes, sheet_name: str | None = None, filename
             if desc is None or (isinstance(desc, (int, float)) and desc == 0):
                 continue
             desc_s = str(desc).strip()
-            if any(desc_s.upper().startswith(p) for p in ("TOTAIS", "DESCONTO TOTAL", "FOLHA LIQUIDA TOTAL")):
+            desc_norm = _strip_accents(desc_s).upper()
+            if any(desc_norm.startswith(p) for p in ("TOTAIS", "DESCONTO TOTAL", "FOLHA LIQUIDA TOTAL")):
                 continue
 
             # Fallback se fórmula não tiver valor em cache
@@ -399,17 +474,19 @@ def parse_spreadsheet(file_bytes: bytes, sheet_name: str | None = None, filename
                 "linha_origem": r,
             })
 
-        conc = seg["desconto_total"] + seg["folha_liquida_total"]
-        total_conciliacao += conc
-        if seg_sum != conc:
-            diff = seg_sum - conc
-            alerts.append({
-                "level": "warning",
-                "message": (
-                    f"Diferença de conciliação em '{seg['name']}': soma das dotações ({fmt_brl(seg_sum)}) "
-                    f"difere de Desconto + Líquido ({fmt_brl(conc)}) em {fmt_brl(diff)}."
-                ),
-            })
+        if seg.get("has_conciliacao"):
+            conciliacao_segments += 1
+            conc = seg["desconto_total"] + seg["folha_liquida_total"]
+            total_conciliacao += conc
+            if seg_sum != conc:
+                diff = seg_sum - conc
+                alerts.append({
+                    "level": "warning",
+                    "message": (
+                        f"Diferença de conciliação em '{seg['name']}': soma das dotações ({fmt_brl(seg_sum)}) "
+                        f"difere de Desconto + Líquido ({fmt_brl(conc)}) em {fmt_brl(diff)}."
+                    ),
+                })
 
         if seg["entries"]:
             seg_label = seg["name"]
@@ -553,6 +630,7 @@ def parse_spreadsheet(file_bytes: bytes, sheet_name: str | None = None, filename
             "total_op_extra": float(op_extra_total),
             "total_geral": float(total_geral),
             "total_conciliacao": float(total_conciliacao),
+            "conciliacao_segments": conciliacao_segments,
         },
         "alerts": alerts,
         "dotacoes": dotacoes,
