@@ -1,6 +1,6 @@
 # SMED — Apuração de Dotações Orçamentárias
 
-Sistema web para análise de planilhas de contabilização da folha de pagamento da SMED, lançamento manual de encargos (**INSS** e **IPREM**), conferência de saldo orçamentário e exportação em `.xlsx` com fórmulas dinâmicas.
+Sistema web local para análise de planilhas de contabilização da folha de pagamento da SMED, lançamento manual de encargos (**INSS** e **IPREM**), conferência de saldo orçamentário e exportação em `.xlsx` com fórmulas dinâmicas.
 
 ## Funcionalidades
 
@@ -12,45 +12,23 @@ Sistema web para análise de planilhas de contabilização da folha de pagamento
 ## Requisitos
 
 - Python 3.10+
-- Dependências:
+- Dependência:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-## Autenticação (`.env` e Streamlit Secrets)
+## Autenticação (`.env`)
 
-O sistema exige login com senha (`APP_PASSWORD`) tanto na interface Streamlit quanto no servidor local:
-
-- **Execução local:** crie um arquivo `.env` na raiz do projeto com base em `.env.example` (o `.env` está no `.gitignore` e **não** é enviado ao GitHub):
+O sistema exige login com senha (`APP_PASSWORD`). Crie um arquivo `.env` na raiz do projeto com base em `.env.example` (o `.env` está no `.gitignore` e **não** é enviado ao GitHub):
 
 ```dotenv
 APP_PASSWORD=sua_senha_aqui
 ```
 
-- **Streamlit Community Cloud:** no painel do app, abra **Settings → Secrets** e configure:
+## Como executar
 
-```toml
-APP_PASSWORD = "sua_senha_aqui"
-```
-
-## Deploy no Streamlit Community Cloud
-
-- **Repository:** `dfosmed/site-dotacoes`
-- **Branch:** `main`
-- **Main file path:** `streamlit_app.py`
-
-## Como executar localmente
-
-### Opção 1: Interface Streamlit
-
-```bash
-streamlit run streamlit_app.py
-```
-
-### Opção 2: Interface web local (HTML/JS)
-
-No Windows, dê um duplo clique em **`Iniciar_Site.bat`**, ou execute pelo terminal na pasta do projeto:
+No Windows, basta dar um duplo clique em **`Iniciar_Site.bat`**, ou executar pelo terminal na pasta do projeto:
 
 ```bash
 python server.py
